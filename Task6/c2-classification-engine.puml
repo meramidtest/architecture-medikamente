@@ -1,0 +1,85 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+!include <tupadr3/font-awesome-5/users>
+!include <tupadr3/font-awesome-5/user_shield>
+!include <tupadr3/font-awesome-5/database>
+!include <tupadr3/font-awesome-5/file_excel>
+!include <tupadr3/font-awesome-5/file_invoice>
+!include <tupadr3/font-awesome-5/address_book>
+!include <tupadr3/font-awesome-5/flask>
+!include <tupadr3/devicons/python>
+
+LAYOUT_WITH_LEGEND()
+LAYOUT_LEFT_RIGHT()
+
+skinparam nodesep 50
+skinparam ranksep 70
+skinparam defaultFontSize 13
+skinparam wrapWidth 220
+skinparam ArrowFontSize 11
+
+title Движок классификации данных перед загрузкой в хранилище
+caption Принцип Privacy by Design: ничего не попадает в хранилище без классификации и защиты
+
+AddElementTag("quarantine", $bgColor="#B23A3A", $fontColor="#FFFFFF", $borderColor="#7A1F1F", $legendText="Карантин (изолированно, только DPO)")
+AddElementTag("bronze",$bgColor="#8C5A2B", $fontColor="#FFFFFF", $borderColor="#5C3A18", $legendText="Bronze - сырые с тегами")
+AddElementTag("silver",$bgColor="#9AA0A6", $fontColor="#FFFFFF", $borderColor="#5F6368", $legendText="Silver - токенизированные")
+AddElementTag("gold", $bgColor="#C9A227", $fontColor="#1F1F1F", $borderColor="#8C6F12", $legendText="Gold - обезличенные витрины")
+AddElementTag("engine",$bgColor="#1F4E79", $fontColor="#FFFFFF", $borderColor="#12314A", $legendText="Контейнеры движка классификации")
+
+AddRelTag("ingest",$textColor="#1F6FEB", $lineColor="#1F6FEB",$legendText="Загрузка данных из источников")
+AddRelTag("internal",   $textColor="#137333", $lineColor="#137333",$legendText="Передача внутри движка")
+AddRelTag("quarantine", $textColor="#B23A3A", $lineColor="#B23A3A", $lineStyle=BoldLine(),   $legendText="Поле не классифицировано → Карантин")
+AddRelTag("route",$textColor="#5C5C5C", $lineColor="#5C5C5C",$legendText="Маршрутизация по слоям хранилища")
+AddRelTag("read", $textColor="#7E1F86", $lineColor="#7E1F86", $lineStyle=DashedLine(), $legendText="Чтение данных аналитиками / DPO")
+
+together {
+System_Ext(excel, "Excel / Файлы","Журналы, медкарты в файлах",  $sprite="file_excel")
+System_Ext(onec,  "1С","Платежи, кадры, ТМЦ", $sprite="file_invoice")
+System_Ext(crm,   "API пациентов","Записи пациентов",   $sprite="address_book")
+System_Ext(lab,   "Лаборатория","Результаты анализов", $sprite="flask")
+}
+
+System_Boundary(engine, "Classification Engine") {
+Container(ingestion,  "1. Прием данных",   "Python", "Собирает батчи из источников",$sprite="python", $tags="engine")
+Container(classifier, "2. Классификатор",  "Python", "Regex, словари и ML определяют класс поля: Public / PII / PHI",  $sprite="python", $tags="engine")
+Container(protection, "3. Защита",   "Python", "Шифрует, маскирует, токенизирует ПДн", $sprite="python", $tags="engine")
+Container(router,"4. Маршрутизатор",  "Python", "Отправляет в нужный слой хранилища",   $sprite="python", $tags="engine")
+}
+
+System_Boundary(storage, "Хранилище данных") {
+ContainerDb(quarantine, "Карантин",  "S3, изолировано","Непонятные данные - доступ только DPO", $sprite="database", $tags="quarantine")
+ContainerDb(bronze,"Bronze (сырые)","S3 + ClickHouse","Сырые данные с тегами, зашифровано",$sprite="database", $tags="bronze")
+ContainerDb(silver,"Silver (очищенные)",  "ClickHouse", "ПДн заменены токенами", $sprite="database", $tags="silver")
+ContainerDb(gold, "Gold (обезличенные)", "ClickHouse", "Витрины для BI и ML",   $sprite="database", $tags="gold")
+}
+
+together {
+Person(dpo,"DPO","Размечает данные в карантине вручную",   $sprite="user_shield")
+Person(analyst, "Analyst", "Читает данные для аналитики и ML", $sprite="users")
+}
+
+Rel(excel, ingestion, "передает батчи","Batch / SFTP", $tags="ingest")
+Rel(onec,  ingestion, "передает батчи","Batch / API",  $tags="ingest")
+Rel(crm,   ingestion, "передает батчи","REST / HTTPS", $tags="ingest")
+Rel(lab,   ingestion, "передает результаты","REST / API",$tags="ingest")
+
+Rel(ingestion,  classifier, "передает данные","in-process", $tags="internal")
+Rel(classifier, protection, "передает данные с метками класса","in-process", $tags="internal")
+Rel(protection, router,"передает защищенные данные","in-process", $tags="internal")
+
+Rel(router, quarantine, "если поле Unclassified", "S3",$tags="quarantine")
+Rel(router, bronze,"классифицированные данные","S3 / TCP",  $tags="route")
+Rel(router, silver,"после токенизации", "TCP",  $tags="route")
+Rel(router, gold, "после обезличивания","TCP",  $tags="route")
+
+Rel(dpo,quarantine, "вручную размечает данные", "HTTPS", $tags="read")
+Rel(analyst, silver,"читает токенизированные данные", "SQL",   $tags="read")
+Rel(analyst, gold, "читает обезличенные витрины","SQL / BI", $tags="read")
+
+Lay_R(engine, storage)
+Lay_D(dpo, excel)
+Lay_D(analyst, storage)
+
+@enduml
